@@ -1,0 +1,9 @@
+venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+netshield.db
+*.db
+.env
+reports/*
+scans/*
