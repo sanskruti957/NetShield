@@ -4,9 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
     <title>NetShield | Network Security Assessment</title>
-
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 
@@ -23,14 +21,21 @@
             | LOCAL SCANNER
             {% endif %}
         </div>
+
+        <div class="account">
+            <span>Welcome, {{ current_user.username }}</span>
+
+            <form method="POST" action="{{ url_for('auth.logout') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit">Logout</button>
+            </form>
+        </div>
     </header>
 
     <main class="container">
 
         <section class="welcome">
-
             <p class="tagline">NETWORK SECURITY MONITORING</p>
-
             <h1>Network Security Dashboard</h1>
 
             <p>
@@ -48,19 +53,18 @@
                 </p>
             </div>
             {% endif %}
-
         </section>
-
 
         <!-- Network Overview -->
 
         <section class="result-card">
-
             <h2>🌐 Network Overview</h2>
 
             <p>
                 {% if demo_mode %}
                 Example network configuration for demonstration.
+                {% elif network_info.interface == "Hosted Environment" %}
+                The hosted scanner server's network information.
                 {% else %}
                 Your computer's current network configuration.
                 {% endif %}
@@ -107,18 +111,14 @@
 
             {% if network_info.error %}
             <p class="error">
-                Network information warning:
-                {{ network_info.error }}
+                Network information warning: {{ network_info.error }}
             </p>
             {% endif %}
-
         </section>
-
 
         <!-- Scan Form -->
 
         <section class="scan-card">
-
             <h2>🔍 Network Security Scan</h2>
 
             {% if demo_mode %}
@@ -129,6 +129,8 @@
             </p>
 
             <form method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
                 <button type="submit">
                     🔍 Run Demo Scan
                 </button>
@@ -146,21 +148,21 @@
             <p>Enter your authorised target details below.</p>
 
             <form method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
-                <label>Target IP Address</label>
+                <label for="target">Target IP Address</label>
 
-                <input type="text" name="target" value="{{ target_value }}" required
+                <input type="text" id="target" name="target" value="{{ target_value }}" required
                     pattern="(?:[0-9]{1,3}\.){3}[0-9]{1,3}" title="Enter an IPv4 address">
 
-                <label>Port Range</label>
+                <label for="port_range">Port Range</label>
 
-                <input type="text" name="port_range" value="{{ port_range_value }}" required pattern="[0-9]+(-[0-9]+)?"
-                    title="Example: 1-1000 or 80">
+                <input type="text" id="port_range" name="port_range" value="{{ port_range_value }}" required
+                    pattern="[0-9]+(-[0-9]+)?" title="Example: 1-1000 or 80">
 
                 <button type="submit">
                     🔍 Start Scan
                 </button>
-
             </form>
 
             <p class="notice">
@@ -169,28 +171,22 @@
             </p>
 
             {% endif %}
-
         </section>
-
 
         <!-- Error -->
 
         {% if error %}
-
         <section class="result-card">
             <h2>⚠️ Scan Error</h2>
             <p class="error">{{ error }}</p>
         </section>
-
         {% endif %}
-
 
         {% if scan_result %}
 
         <!-- Scan Results -->
 
         <section class="result-card">
-
             <h2>📊 Scan Results</h2>
 
             {% if demo_mode %}
@@ -225,9 +221,7 @@
             <h3>Port Details</h3>
 
             <div class="table-wrapper">
-
                 <table>
-
                     <thead>
                         <tr>
                             <th>Port</th>
@@ -238,51 +232,33 @@
                     </thead>
 
                     <tbody>
-
                         {% set open_ports = scan_result.ports
                         | selectattr('state', 'equalto', 'open')
                         | list %}
 
                         {% for port in open_ports %}
-
                         <tr>
                             <td>{{ port.port }}</td>
                             <td>{{ port.protocol }}</td>
                             <td>{{ port.state }}</td>
                             <td>{{ port.service }}</td>
                         </tr>
-
                         {% else %}
-
                         <tr>
-                            <td colspan="4">
-                                No open ports detected.
-                            </td>
+                            <td colspan="4">No open ports detected.</td>
                         </tr>
-
                         {% endfor %}
-
                     </tbody>
-
                 </table>
-
             </div>
 
             <p style="margin-top: 20px;">
-                <a href="{{ url_for('download_report',
-                                         scan_id=latest_scan_id) }}" style="display:inline-block;
-                              padding:12px 18px;
-                              background:#0284c7;
-                              color:white;
-                              text-decoration:none;
-                              border-radius:7px;
-                              font-weight:bold;">
+                <a href="{{ url_for('download_report', scan_id=latest_scan_id) }}"
+                    style="display:inline-block;padding:12px 18px;background:#0284c7;color:white;text-decoration:none;border-radius:7px;font-weight:bold;">
                     📄 Download PDF Report
                 </a>
             </p>
-
         </section>
-
 
         <!-- Security Risk Summary -->
 
@@ -300,12 +276,9 @@
         | list | length %}
 
         <section class="result-card">
-
             <h2>🚦 Security Risk Summary</h2>
 
-            <p>
-                Summary of findings identified by the security analyzer.
-            </p>
+            <p>Summary of findings identified by the security analyzer.</p>
 
             <div class="info-grid">
 
@@ -336,111 +309,69 @@
             <div class="finding">
 
                 {% if high_count > 0 %}
-
                 <h3>High-risk findings identified</h3>
-                <p>
-                    Review the high-risk findings and follow
-                    the recommended security actions.
-                </p>
+                <p>Review the high-risk findings and follow the recommended security actions.</p>
 
                 {% elif medium_count > 0 %}
-
                 <h3>Medium-risk findings identified</h3>
-                <p>
-                    Review the detected services and improve
-                    their security configurations where necessary.
-                </p>
+                <p>Review the detected services and improve their security configurations where necessary.</p>
 
                 {% elif findings | length > 0 %}
-
                 <h3>No high or medium-risk findings identified</h3>
-                <p>
-                    Review the informational and low-risk findings.
-                </p>
+                <p>Review the informational and low-risk findings.</p>
 
                 {% else %}
-
                 <h3>No open services requiring analysis</h3>
-                <p>
-                    No open ports were identified for analysis.
-                </p>
-
+                <p>No open ports were identified for analysis.</p>
                 {% endif %}
 
             </div>
 
             <p class="notice">
                 Risk levels are based on predefined project rules.
-                They are educational indicators, not proof of
-                vulnerabilities.
+                They are educational indicators, not proof of vulnerabilities.
             </p>
-
         </section>
-
 
         <!-- Security Analysis -->
 
         <section class="result-card">
-
             <h2>🛡️ Security Analysis</h2>
 
             {% if findings %}
 
             {% for finding in findings %}
-
             <div class="finding">
 
                 <div class="finding-heading">
                     <h3>{{ finding.finding }}</h3>
-                    <span class="risk">
-                        {{ finding.risk }}
-                    </span>
+                    <span class="risk">{{ finding.risk }}</span>
                 </div>
 
-                <p>
-                    <strong>Port:</strong>
-                    {{ finding.port }}
-                </p>
-
-                <p>
-                    <strong>Service:</strong>
-                    {{ finding.service }}
-                </p>
-
-                <p>
-                    <strong>Recommendation:</strong>
-                    {{ finding.recommendation }}
-                </p>
+                <p><strong>Port:</strong> {{ finding.port }}</p>
+                <p><strong>Service:</strong> {{ finding.service }}</p>
+                <p><strong>Recommendation:</strong> {{ finding.recommendation }}</p>
 
             </div>
-
             {% endfor %}
 
             {% else %}
-
             <p>No security findings available.</p>
-
             {% endif %}
-
         </section>
 
         {% endif %}
 
-
         <!-- Scan History -->
 
         <section class="result-card">
-
             <h2>📁 Scan History</h2>
-
-            <p>Previously completed demonstration scans.</p>
+            <p>Your previously completed scans.</p>
 
             {% if history %}
 
             <div class="table-wrapper">
-
                 <table>
-
                     <thead>
                         <tr>
                             <th>Scan ID</th>
@@ -453,9 +384,7 @@
                     </thead>
 
                     <tbody>
-
                         {% for scan in history %}
-
                         <tr>
                             <td>#{{ scan.id }}</td>
                             <td>{{ scan.target }}</td>
@@ -463,33 +392,22 @@
                             <td>{{ scan.open_ports }}</td>
                             <td>{{ scan.scan_date }}</td>
                             <td>
-                                <a href="{{ url_for(
-                                            'download_report',
-                                            scan_id=scan.id
-                                        ) }}">
+                                <a href="{{ url_for('download_report', scan_id=scan.id) }}">
                                     Download PDF
                                 </a>
                             </td>
                         </tr>
-
                         {% endfor %}
-
                     </tbody>
-
                 </table>
-
             </div>
 
             {% else %}
-
             <p>No previous scans available.</p>
-
             {% endif %}
-
         </section>
 
     </main>
-
 
     <footer>
         NetShield v1.0 |

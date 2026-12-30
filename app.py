@@ -1,7 +1,8 @@
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import os
 import ipaddress
-
 from io import BytesIO
 
 from flask import (
@@ -12,9 +13,16 @@ from flask import (
     abort
 )
 
+from flask_login import (
+    LoginManager,
+    login_required,
+    current_user
+)
+
+from flask_wtf.csrf import CSRFProtect
+
 from network.port_scanner import scan_ports
 from network.network_info import get_network_info
-
 from security.analyzer import analyze_ports
 
 from security.database import (
@@ -25,41 +33,96 @@ from security.database import (
 )
 
 from security.report import create_pdf_report
+from auth.routes import auth, load_user
 
+
+# --------------------------------------------------
+# FLASK APPLICATION CONFIGURATION
+# --------------------------------------------------
 
 app = Flask(__name__)
 
+app.config["SECRET_KEY"] = os.environ.get(
+    "SECRET_KEY",
+    "netshield-development-key-change-before-deployment"
+)
+
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = bool(
+    os.environ.get("RENDER")
+)
+
+csrf = CSRFProtect(app)
+
+login_manager = LoginManager()
+login_manager.init_app(app)
+login_manager.login_view = "auth.login"
+login_manager.session_protection = "strong"
+
+
+@login_manager.user_loader
+def user_loader(user_id):
+    return load_user(user_id)
+
+
+app.register_blueprint(auth)
+
 DEMO_MODE = (
-    os.environ.get("NETSHIELD_DEMO_MODE", "false").lower() == "true"
+    os.environ.get("NETSHIELD_DEMO_MODE", "false").lower()
+    == "true"
 )
 
 init_db()
 
 
+# --------------------------------------------------
+# SCAN INPUT VALIDATION
+# --------------------------------------------------
+
 def validate_scan_input(target, port_range):
+
+    # Check that the target is an IP address.
+    if target.lower() == "localhost":
+        target = "127.0.0.1"
 
     try:
         ip = ipaddress.ip_address(target)
-    except ValueError:
-        raise ValueError("Please enter a valid IP address.")
 
+    except ValueError:
+        raise ValueError(
+            "Enter a valid IPv4 address. "
+            "Domain scanning is disabled until ownership verification "
+            "is implemented."
+        )
+
+    # This version supports IPv4 only.
     if ip.version != 4:
         raise ValueError("Only IPv4 addresses are supported.")
 
-    allowed_networks = [
-        ipaddress.ip_network("127.0.0.0/8"),
-        ipaddress.ip_network("10.0.0.0/8"),
-        ipaddress.ip_network("172.16.0.0/12"),
-        ipaddress.ip_network("192.168.0.0/16")
-    ]
-
-    if not any(ip in network for network in allowed_networks):
+    # Allow loopback and private network addresses only.
+    if not (
+        ip.is_loopback or ip.is_private
+    ):
         raise ValueError(
-            "Only localhost or private network IP addresses are allowed."
+            "For local development, only your own computer "
+            "or private network IP addresses can be scanned."
         )
 
+    # Reject special-purpose addresses.
+    if (
+        ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    ):
+        raise ValueError("This IP address cannot be scanned.")
+
+    # Validate the port range.
     try:
+
         if "-" in port_range:
+
             parts = port_range.split("-")
 
             if len(parts) != 2:
@@ -69,26 +132,73 @@ def validate_scan_input(target, port_range):
             end_port = int(parts[1])
 
         else:
+
             start_port = int(port_range)
             end_port = start_port
 
-    except ValueError:
-        raise ValueError("Enter a valid port or port range.")
+    except (ValueError, TypeError):
+        raise ValueError(
+            "Enter a valid port or range, such as 80 or 1-1000."
+        )
 
-    if not (1 <= start_port <= 65535):
-        raise ValueError("Starting port must be between 1 and 65535.")
-
-    if not (1 <= end_port <= 65535):
-        raise ValueError("Ending port must be between 1 and 65535.")
+    if not (
+        1 <= start_port <= 65535
+        and 1 <= end_port <= 65535
+    ):
+        raise ValueError(
+            "Ports must be between 1 and 65535."
+        )
 
     if start_port > end_port:
-        raise ValueError("Starting port cannot exceed ending port.")
+        raise ValueError(
+            "Starting port cannot be greater than ending port."
+        )
 
-    if end_port - start_port > 999:
-        raise ValueError("Maximum allowed scan range is 1000 ports.")
+    # Limit each scan to a maximum of 1000 ports.
+    if end_port - start_port + 1 > 1000:
+        raise ValueError(
+            "Maximum 1000 ports are allowed per scan."
+        )
 
     return f"{start_port}-{end_port}"
 
+
+# --------------------------------------------------
+# SAVE SCAN IN DATABASE
+# --------------------------------------------------
+
+def store_scan(scan_result, findings):
+
+    ports = scan_result.get("ports", [])
+
+    open_ports = [
+        port["port"]
+        for port in ports
+        if port.get("state") == "open"
+    ]
+
+    scan_time = datetime.now(
+        ZoneInfo("Asia/Kolkata")
+    ).strftime("%Y-%m-%d %H:%M:%S")
+
+    database_result = {
+        "target": scan_result.get("target", ""),
+        "host_status": scan_result.get("status", "Unknown"),
+        "scan_date": scan_time,
+        "open_ports": open_ports,
+        "ports_data": ports
+    }
+
+    return save_scan(
+        database_result,
+        findings,
+        int(current_user.id)
+    )
+
+
+# --------------------------------------------------
+# DEMONSTRATION DATA
+# --------------------------------------------------
 
 def get_demo_network_info():
 
@@ -132,12 +242,22 @@ def get_demo_scan():
     }
 
 
+# --------------------------------------------------
+# HEALTH CHECK
+# --------------------------------------------------
+
 @app.route("/health")
 def health():
+
     return "NetShield is running", 200
 
 
+# --------------------------------------------------
+# MAIN DASHBOARD
+# --------------------------------------------------
+
 @app.route("/", methods=["GET", "POST"])
+@login_required
 def dashboard():
 
     scan_result = None
@@ -148,14 +268,34 @@ def dashboard():
     target_value = "127.0.0.1"
     port_range_value = "1-1000"
 
+    # Network information.
     if DEMO_MODE:
+
         network_info = get_demo_network_info()
 
+    elif os.environ.get("RENDER"):
+
+        network_info = {
+            "hostname": "NetShield Scanner Server",
+            "interface": "Hosted Environment",
+            "ip_address": "Not available",
+            "subnet_mask": "Not available",
+            "network": "Not available",
+            "prefix_length": "Not available",
+            "default_gateway": "Not available",
+            "error": (
+                "Visitor's local network information "
+                "is not accessible."
+            )
+        }
+
     else:
+
         try:
             network_info = get_network_info()
 
         except Exception as e:
+
             network_info = {
                 "hostname": "Unavailable",
                 "interface": "Unavailable",
@@ -167,20 +307,22 @@ def dashboard():
                 "error": str(e)
             }
 
+    # Process scan form.
     if request.method == "POST":
 
         if DEMO_MODE:
 
-            # Use fixed sample data.
-            # No visitor-supplied target is scanned.
+            try:
+                scan_result = get_demo_scan()
+                findings = analyze_ports(scan_result)
 
-            scan_result = get_demo_scan()
-            findings = analyze_ports(scan_result)
+                latest_scan_id = store_scan(
+                    scan_result,
+                    findings
+                )
 
-            latest_scan_id = save_scan(
-                scan_result,
-                findings
-            )
+            except Exception as e:
+                error = str(e)
 
         else:
 
@@ -194,6 +336,15 @@ def dashboard():
 
             try:
 
+                # Live scanning is disabled on Render
+                # until actual target ownership verification exists.
+                if os.environ.get("RENDER"):
+                    raise ValueError(
+                        "Live scanning is not enabled on the hosted "
+                        "version yet. Target ownership verification "
+                        "is required."
+                    )
+
                 valid_port_range = validate_scan_input(
                     target_value,
                     port_range_value
@@ -206,15 +357,19 @@ def dashboard():
 
                 findings = analyze_ports(scan_result)
 
-                latest_scan_id = save_scan(
+                latest_scan_id = store_scan(
                     scan_result,
                     findings
                 )
 
             except Exception as e:
+
                 error = str(e)
 
-    history = get_scan_history()
+    # Retrieve only this user's scan history.
+    history = get_scan_history(
+        int(current_user.id)
+    )
 
     return render_template(
         "index.html",
@@ -230,10 +385,18 @@ def dashboard():
     )
 
 
+# --------------------------------------------------
+# PDF REPORT DOWNLOAD
+# --------------------------------------------------
+
 @app.route("/report/<int:scan_id>")
+@login_required
 def download_report(scan_id):
 
-    scan = get_scan_by_id(scan_id)
+    scan = get_scan_by_id(
+        scan_id,
+        int(current_user.id)
+    )
 
     if scan is None:
         abort(404)
@@ -248,10 +411,14 @@ def download_report(scan_id):
     )
 
 
+# --------------------------------------------------
+# APPLICATION START
+# --------------------------------------------------
+
 if __name__ == "__main__":
 
     app.run(
-        host="0.0.0.0",
-        port=int(os.environ.get("PORT", 5000)),
+        host="127.0.0.1",
+        port=5001,
         debug=False
     )

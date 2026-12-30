@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Create Account | NetShield</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: Arial, sans-serif;
+        }
+
+        body {
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #0b1220;
+            color: white;
+            padding: 20px;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 430px;
+            padding: 35px;
+            background: #151f32;
+            border: 1px solid #29364d;
+            border-radius: 14px;
+        }
+
+        .logo {
+            color: #42d9a0;
+            font-size: 28px;
+            font-weight: bold;
+            text-align: center;
+            margin-bottom: 8px;
+        }
+
+        .subtitle {
+            text-align: center;
+            color: #aab7ca;
+            margin-bottom: 28px;
+        }
+
+        h2 {
+            margin-bottom: 22px;
+            text-align: center;
+        }
+
+        label {
+            display: block;
+            margin: 15px 0 7px;
+            color: #d8e1ee;
+        }
+
+        input {
+            width: 100%;
+            padding: 13px;
+            border: 1px solid #35445d;
+            border-radius: 7px;
+            background: #0d1728;
+            color: white;
+            outline: none;
+        }
+
+        input:focus {
+            border-color: #42d9a0;
+        }
+
+        button {
+            width: 100%;
+            padding: 14px;
+            margin-top: 24px;
+            background: #42d9a0;
+            border: none;
+            border-radius: 7px;
+            color: #071b17;
+            font-weight: bold;
+            font-size: 16px;
+            cursor: pointer;
+        }
+
+        .message {
+            padding: 11px;
+            margin-bottom: 12px;
+            border-radius: 6px;
+            background: #29364d;
+            color: white;
+            font-size: 14px;
+        }
+
+        .footer {
+            text-align: center;
+            color: #aab7ca;
+            margin-top: 22px;
+            font-size: 14px;
+        }
+
+        a {
+            color: #42d9a0;
+            text-decoration: none;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+
+        <div class="logo">NETSHIELD</div>
+        <p class="subtitle">Network Security Assessment System</p>
+
+        <h2>Create Your Account</h2>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+        <div class="message">{{ message }}</div>
+        {% endfor %}
+        {% endwith %}
+
+        <form method="POST">
+
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <label for="username">Username</label>
+            <input type="text" id="username" name="username" maxlength="50" required autocomplete="username">
+
+            <label for="email">Email Address</label>
+            <input type="email" id="email" name="email" required autocomplete="email">
+
+            <label for="password">Password</label>
+            <input type="password" id="password" name="password" minlength="8" required autocomplete="new-password">
+
+            <label for="confirm_password">Confirm Password</label>
+            <input type="password" id="confirm_password" name="confirm_password" minlength="8" required
+                autocomplete="new-password">
+
+            <button type="submit">Create Account</button>
+
+        </form>
+
+        <div class="footer">
+            Already have an account?
+            <a href="{{ url_for('auth.login') }}">Login</a>
+        </div>
+
+    </div>
+</body>
+
+</html>

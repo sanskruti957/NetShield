@@ -1,4 +1,5 @@
 
+import json
 from io import BytesIO
 from xml.sax.saxutils import escape
 
@@ -16,7 +17,27 @@ from reportlab.platypus import (
 )
 
 
+def safe_text(value, default="Unknown"):
+    if value is None or value == "":
+        value = default
+    return escape(str(value))
+
+
+def parse_data(value):
+    """Convert JSON text into Python data when necessary."""
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except (json.JSONDecodeError, TypeError):
+            return [value] if value else []
+
+    return value if value is not None else []
+
+
 def create_pdf_report(scan):
+
+    # SQLite Row objects do not have the dictionary .get() method.
+    scan = dict(scan)
 
     output = BytesIO()
 
@@ -48,33 +69,30 @@ def create_pdf_report(scan):
     )
 
     normal_style = styles["BodyText"]
-
     story = []
 
     def paragraph(value):
-        return Paragraph(escape(str(value)), normal_style)
+        return Paragraph(safe_text(value), normal_style)
 
-    # Report heading
+    # 1. Report heading
     story.append(Paragraph("NETSHIELD", title_style))
-
     story.append(
         Paragraph(
             "Network Security Assessment Report",
             styles["Heading2"]
         )
     )
-
     story.append(Spacer(1, 15))
 
-    # Basic scan information
+    # 2. Scan information
     story.append(Paragraph("1. Scan Information", heading_style))
 
     scan_data = [
-        ["Scan ID", f"#{scan['id']}"],
-        ["Target IP", scan["target"]],
-        ["Host Status", scan["host_status"]],
-        ["Scan Date", scan["scan_date"]],
-        ["Open Ports", str(scan["open_ports"])]
+        ["Scan ID", safe_text(scan.get("id"))],
+        ["Target IP", safe_text(scan.get("target"))],
+        ["Host Status", safe_text(scan.get("host_status"))],
+        ["Scan Date", safe_text(scan.get("scan_date"))],
+        ["Open Ports", safe_text(scan.get("open_ports"), "0")]
     ]
 
     table = Table(scan_data, colWidths=[45 * mm, 115 * mm])
@@ -90,20 +108,38 @@ def create_pdf_report(scan):
     story.append(table)
     story.append(Spacer(1, 15))
 
-    # Port information
+    # 3. Port scan results
     story.append(Paragraph("2. Port Scan Results", heading_style))
 
-    port_data = [
-        ["Port", "Protocol", "State", "Service"]
-    ]
+    port_data = [["Port", "Protocol", "State", "Service"]]
+    ports = parse_data(scan.get("ports_data"))
 
-    for port in scan["ports_data"]:
-        port_data.append([
-            str(port.get("port", "")),
-            str(port.get("protocol", "")),
-            str(port.get("state", "")),
-            str(port.get("service", "unknown"))
-        ])
+    if isinstance(ports, dict):
+        ports = [ports]
+
+    for port in ports:
+
+        if isinstance(port, dict):
+            port_data.append([
+                safe_text(port.get("port")),
+                safe_text(port.get("protocol")),
+                safe_text(port.get("state")),
+                safe_text(port.get("service"), "unknown")
+            ])
+
+        else:
+            port_string = str(port)
+            parts = port_string.split("/")
+
+            port_number = parts[0] if parts else port_string
+            protocol = parts[1] if len(parts) > 1 else "Unknown"
+
+            port_data.append([
+                safe_text(port_number),
+                safe_text(protocol),
+                "open",
+                "Unknown"
+            ])
 
     if len(port_data) == 1:
         port_data.append(["-", "-", "-", "No ports reported"])
@@ -125,37 +161,52 @@ def create_pdf_report(scan):
     story.append(port_table)
     story.append(Spacer(1, 15))
 
-    # Security findings
+    # 4. Security findings
     story.append(Paragraph("3. Security Analysis", heading_style))
 
-    findings = scan["findings_data"]
+    findings = parse_data(scan.get("findings_data"))
+
+    if isinstance(findings, dict):
+        findings = [findings]
 
     if findings:
 
         for index, finding in enumerate(findings, start=1):
 
-            story.append(
-                Paragraph(
-                    f"Finding {index}: {escape(str(finding.get('finding', '')))}",
-                    styles["Heading3"]
+            if isinstance(finding, dict):
+
+                story.append(
+                    Paragraph(
+                        f"Finding {index}: "
+                        f"{safe_text(finding.get('finding'), 'Security observation')}",
+                        styles["Heading3"]
+                    )
                 )
-            )
 
-            story.append(paragraph(
-                f"Risk: {finding.get('risk', 'Unknown')}"
-            ))
+                story.append(paragraph(
+                    f"Risk: {finding.get('risk', 'Unknown')}"
+                ))
 
-            story.append(paragraph(
-                f"Port: {finding.get('port', 'Unknown')}"
-            ))
+                story.append(paragraph(
+                    f"Port: {finding.get('port', 'Unknown')}"
+                ))
 
-            story.append(paragraph(
-                f"Service: {finding.get('service', 'Unknown')}"
-            ))
+                story.append(paragraph(
+                    f"Service: {finding.get('service', 'Unknown')}"
+                ))
 
-            story.append(paragraph(
-                f"Recommendation: {finding.get('recommendation', 'None')}"
-            ))
+                story.append(paragraph(
+                    f"Recommendation: {finding.get('recommendation', 'None')}"
+                ))
+
+            else:
+                story.append(
+                    Paragraph(
+                        f"Finding {index}",
+                        styles["Heading3"]
+                    )
+                )
+                story.append(paragraph(finding))
 
             story.append(Spacer(1, 8))
 
@@ -164,7 +215,7 @@ def create_pdf_report(scan):
             paragraph("No open services requiring analysis were found.")
         )
 
-    # Educational note
+    # 5. Educational notes
     story.append(Spacer(1, 15))
     story.append(Paragraph("4. Report Notes", heading_style))
 
@@ -179,16 +230,7 @@ def create_pdf_report(scan):
         "a system contains a vulnerability."
     ))
 
-    story.append(Spacer(1, 20))
-
-    story.append(
-        Paragraph(
-            "NetShield v1.0 | Educational Network Security Assessment",
-            styles["Italic"]
-        )
-    )
-
     document.build(story)
 
+    output.seek(0)
     return output.getvalue()
-
