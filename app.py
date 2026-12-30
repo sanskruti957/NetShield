@@ -80,81 +80,62 @@ init_db()
 # SCAN INPUT VALIDATION
 # --------------------------------------------------
 
+
 def validate_scan_input(target, port_range):
 
-    # Check that the target is an IP address.
+    # Support localhost.
     if target.lower() == "localhost":
         target = "127.0.0.1"
 
+    # Validate IPv4 or IPv6.
     try:
         ip = ipaddress.ip_address(target)
-
     except ValueError:
         raise ValueError(
-            "Enter a valid IPv4 address. "
-            "Domain scanning is disabled until ownership verification "
-            "is implemented."
+            "Enter a valid IPv4 or IPv6 address. "
+            "Domain scanning is not enabled."
         )
 
-    # This version supports IPv4 only.
-    if ip.version != 4:
-        raise ValueError("Only IPv4 addresses are supported.")
-
-    # Allow loopback and private network addresses only.
-    if not (
-        ip.is_loopback or ip.is_private
-    ):
-        raise ValueError(
-            "For local development, only your own computer "
-            "or private network IP addresses can be scanned."
-        )
-
-    # Reject special-purpose addresses.
+    # Reject unsafe special-purpose addresses.
     if (
         ip.is_link_local
         or ip.is_multicast
-        or ip.is_reserved
         or ip.is_unspecified
+        or (ip.is_reserved and not ip.is_loopback)
     ):
         raise ValueError("This IP address cannot be scanned.")
 
+    # Allow local/private addresses only for now.
+    if not (ip.is_loopback or ip.is_private):
+        raise ValueError(
+            "Public IP scanning requires verified target authorization."
+        )
+
     # Validate the port range.
     try:
+        parts = port_range.split("-")
 
-        if "-" in port_range:
+        if len(parts) == 1:
+            start_port = end_port = int(parts[0])
 
-            parts = port_range.split("-")
-
-            if len(parts) != 2:
-                raise ValueError
-
+        elif len(parts) == 2:
             start_port = int(parts[0])
             end_port = int(parts[1])
 
         else:
+            raise ValueError
 
-            start_port = int(port_range)
-            end_port = start_port
-
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, AttributeError):
         raise ValueError(
             "Enter a valid port or range, such as 80 or 1-1000."
         )
 
-    if not (
-        1 <= start_port <= 65535
-        and 1 <= end_port <= 65535
-    ):
+    if not (1 <= start_port <= end_port <= 65535):
         raise ValueError(
-            "Ports must be between 1 and 65535."
+            "Invalid port range. Ports must be between 1 and 65535."
         )
 
-    if start_port > end_port:
-        raise ValueError(
-            "Starting port cannot be greater than ending port."
-        )
-
-    # Limit each scan to a maximum of 1000 ports.
+    # Maximum 1000 ports per scan.
     if end_port - start_port + 1 > 1000:
         raise ValueError(
             "Maximum 1000 ports are allowed per scan."
